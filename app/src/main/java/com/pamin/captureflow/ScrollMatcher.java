@@ -2,11 +2,11 @@ package com.pamin.captureflow;
 
 /** Android-independent row-match algorithm; negative result means no reliable overlap. */
 final class ScrollMatcher {
-    static final int COLS=32;
+    static final int COLS=48;
     static int displacement(int[] oldPixels,int[] newPixels,int height){
         // Check unchanged screen first. Ignore a tiny amount of dynamic UI.
         double unchanged=score(oldPixels,newPixels,height,0);
-        if(unchanged<1.25)return 0;
+        if(unchanged<1.25&&almostIdentical(oldPixels,newPixels,height))return 0;
         int max=Math.max(0,(int)(height*.82));
         int best=-1;double bestScore=Double.MAX_VALUE;
         for(int shift=1;shift<=max;shift++){
@@ -15,6 +15,16 @@ final class ScrollMatcher {
         }
         if(best<0||bestScore>18.0||bestScore>=unchanged*.87)return -1;
         return best;
+    }
+    private static boolean almostIdentical(int[] a,int[] b,int height){
+        int start=Math.max(1,height/8)*COLS,end=(height-Math.max(1,height/8))*COLS;
+        int changed=0,total=0;
+        for(int i=start;i<end;i+=2){
+            int v=a[i],w=b[i];total++;
+            int diff=Math.max(Math.abs(((v>>16)&255)-((w>>16)&255)),Math.max(Math.abs(((v>>8)&255)-((w>>8)&255)),Math.abs((v&255)-(w&255))));
+            if(diff>20)changed++;
+        }
+        return changed<=Math.max(4,total/250);
     }
     private static double score(int[] a,int[] b,int height,int shift){
         // Ignore thin sticky headers/footers and weight non-white / detailed pixels.

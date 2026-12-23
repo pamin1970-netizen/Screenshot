@@ -32,7 +32,9 @@ public class CaptureService extends Service {
     private final Stitcher autoStitch=new Stitcher();
     private volatile boolean autoActive;
     private volatile int autoToken;
-    private int unchangedCount, retryOverlap;
+    private final AutoScrollPolicy autoPolicy=new AutoScrollPolicy();
+    private int totalAutoFrames, autoPart, uncertainFrames;
+    private long movementBeforeSwipe;
     private long autoStarted;
     private Image latest;
     @Override public void onCreate(){
@@ -197,55 +199,75 @@ public class CaptureService extends Service {
         if(!ScrollAssist.ready()){toast("First enable CaptureFlow Auto Scroll in Accessibility settings.");return;}
         if(expanded)toggleMenu();
         autoActive=true;busy=true;autoToken++;final int token=autoToken;
-        unchangedCount=0;retryOverlap=0;autoStarted=SystemClock.elapsedRealtime();
+        autoPolicy.reset();totalAutoFrames=0;autoPart=0;uncertainFrames=0;movementBeforeSwipe=ScrollAssist.movementSerial();autoStarted=SystemClock.elapsedRealtime();
         if(bubble!=null){bubble.setText("■");bubble.setContentDescription("Stop automatic scrolling and save");}
         if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
         updateNotification("Automatic scroll starting. Tap Stop & save to finish early.");
         work.post(()->{autoStitch.reset();main.postDelayed(()->readAutoFrame(token,0),650);});
     }
     private boolean validAuto(int token){return autoActive&&!destroyed&&token==autoToken;}
-    private void readAutoFrame(int token,int attempt){
+    private void readAutoFrame(int token,int attempt){readAutoFrame(token,attempt,false);}
+    private void readAutoFrame(int token,int attempt,boolean append){
         if(!validAuto(token))return;
+        final boolean moved=ScrollAssist.movementSerial()!=movementBeforeSwipe;
         work.post(()->{
             if(!validAuto(token))return;
-            if(latest==null&&attempt<3){main.postDelayed(()->readAutoFrame(token,attempt+1),400);return;}
+            if(latest==null&&attempt<3){main.postDelayed(()->readAutoFrame(token,attempt+1,append),400);return;}
             Bitmap frame=null;
             try{
                 frame=frameBitmap();
                 if(!validAuto(token))return;
-                Stitcher.Result result=autoStitch.addFrame(frame,true);
-                int frames=autoStitch.count;
-                main.post(()->onAutoResult(token,result,frames));
+                Stitcher.Result result=autoStitch.addFrame(frame,true,append);
+                if(result==Stitcher.Result.LIMIT){
+                    // Split very long pages into multiple PNGs instead of ending early.
+                    Shots.save(this,autoStitch.combined,"AutoLong_Part"+(++autoPart));
+                    autoStitch.reset();
+                    result=autoStitch.addFrame(frame,true,false);
+                }
+                final Stitcher.Result observed=result;
+                final int frames=autoStitch.count;
+                main.post(()->onAutoResult(token,observed,frames,moved,append));
             }catch(Exception|OutOfMemoryError e){main.post(()->{if(validAuto(token))finishAuto("Capture error — saved available frames");});}
             finally{if(frame!=null)frame.recycle();}
         });
     }
-    private void onAutoResult(int token,Stitcher.Result result,int frames){
+    private void onAutoResult(int token,Stitcher.Result result,int frames,boolean moved,boolean appended){
         if(!validAuto(token))return;
-        if(result==Stitcher.Result.ADDED){unchangedCount=0;retryOverlap=0;}
-        else if(result==Stitcher.Result.SAME){if(++unchangedCount>=2){finishAuto("End of scroll detected");return;}}
-        else if(result==Stitcher.Result.NO_MATCH){
-            if(retryOverlap++==0){main.postDelayed(()->readAutoFrame(token,0),850);return;}
-            finishAuto("Couldn't match the next frame — saved partial image");return;
-        }else{finishAuto(result==Stitcher.Result.SIZE_CHANGED?"Screen size changed — saved partial image":"Image size limit reached — saved partial image");return;}
-        if(frames>=50||SystemClock.elapsedRealtime()-autoStarted>180000){finishAuto("Capture limit reached — saved available frames");return;}
-        // Show the stop button briefly between each frame, keep it hidden during
-        // swipes and captures to prevent it appearing in the screenshot.
+        android.util.Log.i("CaptureFlowAuto","frame="+result+" moved="+moved+" total="+totalAutoFrames+" fallback="+appended);
+        AutoScrollPolicy.Action action;
+        if(result==Stitcher.Result.ADDED){
+            totalAutoFrames++;
+            if(appended)uncertainFrames++;
+            action=autoPolicy.observe(AutoScrollPolicy.Observation.ADVANCED,moved);
+        }else if(result==Stitcher.Result.SAME)action=autoPolicy.observe(AutoScrollPolicy.Observation.UNCHANGED,moved);
+        else if(result==Stitcher.Result.NO_MATCH)action=autoPolicy.observe(AutoScrollPolicy.Observation.UNMATCHED,moved);
+        else {finishAuto(result==Stitcher.Result.SIZE_CHANGED?"Screen size changed — saved partial image":"Image size limit reached — saved partial image");return;}
+        if(action==AutoScrollPolicy.Action.FINISH){finishAuto("End of scroll detected");return;}
+        if(action==AutoScrollPolicy.Action.RETRY_FRAME){main.postDelayed(()->readAutoFrame(token,0),900);return;}
+        if(action==AutoScrollPolicy.Action.APPEND_FRAME){main.postDelayed(()->readAutoFrame(token,0,true),300);return;}
+        if(totalAutoFrames>=180||SystemClock.elapsedRealtime()-autoStarted>720000){
+            finishAuto("Capture safety limit reached — saved available frames");return;
+        }
         if(overlay!=null)overlay.setVisibility(View.VISIBLE);
-        updateNotification("Captured "+frames+" frame"+(frames==1?"":"s")+". Tap Stop & save anytime.");
+        updateNotification("Captured "+totalAutoFrames+" frames. Tap Stop & save anytime.");
+        main.postDelayed(()->performAutoSwipe(token),500);
+    }
+    private void performAutoSwipe(int token){
+        if(!validAuto(token))return;
+        if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
         main.postDelayed(()->{
             if(!validAuto(token))return;
-            if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
-            main.postDelayed(()->{
+            movementBeforeSwipe=ScrollAssist.movementSerial();
+            ScrollAssist.swipe(autoPolicy.lane(),ok->main.post(()->{
                 if(!validAuto(token))return;
-                ScrollAssist.swipe(ok->main.post(()->{
-                    if(!validAuto(token))return;
-                    if(!ok){finishAuto("Scroll was interrupted — saved available frames");return;}
-                    // Wait for fling/animation/web layout to settle.
-                    main.postDelayed(()->readAutoFrame(token,0),900);
-                }));
-            },220);
-        },750);
+                if(!ok){
+                    if(autoPolicy.swipeFailed()){finishAuto("Scroll was interrupted — saved available frames");return;}
+                    main.postDelayed(()->performAutoSwipe(token),650);return;
+                }
+                autoPolicy.swipeSucceeded();
+                main.postDelayed(()->readAutoFrame(token,0),1100);
+            }));
+        },260);
     }
     private void finishAuto(String reason){
         if(!autoActive)return;
@@ -257,8 +279,9 @@ public class CaptureService extends Service {
             String message;
             try{
                 if(autoStitch.combined!=null){
-                    Shots.save(this,autoStitch.combined,"AutoLong");
-                    message=reason+". "+frames+" frame"+(frames==1?"":"s")+" saved.";
+                    Shots.save(this,autoStitch.combined,autoPart>0?"AutoLong_Part"+(++autoPart):"AutoLong");
+                    message=reason+". "+totalAutoFrames+" frames saved"+(autoPart>0?" in "+autoPart+" parts":"")+(uncertainFrames>0?"; "+uncertainFrames+" uncertain joins may repeat content":"")+".";
+                    android.util.Log.i("CaptureFlowAuto","AUTO_FINISHED reason="+reason+" frames="+totalAutoFrames+" uncertain="+uncertainFrames);
                 }else message=reason+". No image captured.";
             }catch(Exception|OutOfMemoryError e){message="Could not save automatically captured image.";}
             finally{autoStitch.reset();}

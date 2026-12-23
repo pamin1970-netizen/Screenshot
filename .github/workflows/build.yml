@@ -26,8 +26,9 @@ jobs:
       - name: Test scroll matching
         run: |
           mkdir -p test-classes
-          javac -d test-classes app/src/main/java/com/pamin/captureflow/ScrollMatcher.java tests/ScrollMatcherTest.java
+          javac -d test-classes app/src/main/java/com/pamin/captureflow/{ScrollMatcher,AutoScrollPolicy}.java tests/{ScrollMatcherTest,AutoScrollPolicyTest}.java
           java -cp test-classes com.pamin.captureflow.ScrollMatcherTest
+          java -cp test-classes com.pamin.captureflow.AutoScrollPolicyTest
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Run Android lint (report only)
@@ -36,8 +37,38 @@ jobs:
       - name: Verify APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk CaptureFlow-Auto-1.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk CaptureFlow-Auto-1.2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CaptureFlow-Auto-1.1
-          path: CaptureFlow-Auto-1.1.apk
+          name: CaptureFlow-Auto-1.2
+          path: CaptureFlow-Auto-1.2.apk
+  device-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: CaptureFlow-Auto-1.2
+      - name: Check emulator acceleration
+        run: |
+          if [ ! -e /dev/kvm ]; then echo "::error::No /dev/kvm on this runner; Android device test unavailable"; exit 1; fi
+          sudo chmod 666 /dev/kvm
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Run Android 13 end-to-end scroll test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: python3 tests/device_test.py

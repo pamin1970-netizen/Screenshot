@@ -24,7 +24,8 @@ final class Stitcher {
             default:return "No matching overlap";
         }
     }
-    Result addFrame(Bitmap frame,boolean strict){
+    Result addFrame(Bitmap frame,boolean strict){return addFrame(frame,strict,false);}
+    Result addFrame(Bitmap frame,boolean strict,boolean forceAppend){
         int width=frame.getWidth(),height=frame.getHeight();
         int trim=Math.max(1,Math.round(height*.035f));
         Bitmap page=Bitmap.createBitmap(frame,0,trim,width,height-2*trim);
@@ -35,13 +36,13 @@ final class Stitcher {
                 last=page;logicalHeight=page.getHeight();previousSamples=nextSamples;count=1;return Result.ADDED;
             }
             if(last.getWidth()!=page.getWidth()||last.getHeight()!=page.getHeight())return Result.SIZE_CHANGED;
-            int shift=ScrollMatcher.displacement(previousSamples,nextSamples,page.getHeight());
+            int shift=forceAppend?page.getHeight():ScrollMatcher.displacement(previousSamples,nextSamples,page.getHeight());
             if(shift>=0&&shift<5)return Result.SAME;
             if(shift<0){if(strict)return Result.NO_MATCH;shift=page.getHeight();}
             int newLogicalHeight=logicalHeight+shift;
             double scale=Math.min(1.0,Math.min((double)MAX_HEIGHT/newLogicalHeight,Math.sqrt((double)MAX_PIXELS/((long)width*newLogicalHeight))));
             int outputWidth=Math.max(1,(int)(width*scale)),outputHeight=Math.max(1,(int)(newLogicalHeight*scale)),oldOutputHeight=Math.max(1,(int)(logicalHeight*scale));
-            if(outputWidth<320||outputHeight<=oldOutputHeight||count>=50)return Result.LIMIT;
+            if(outputWidth<320||outputHeight<=oldOutputHeight||count>=100)return Result.LIMIT;
             Bitmap next=Bitmap.createBitmap(outputWidth,outputHeight,Bitmap.Config.ARGB_8888);
             Canvas c=new Canvas(next);Paint filter=new Paint(Paint.FILTER_BITMAP_FLAG);
             c.drawBitmap(combined,null,new Rect(0,0,outputWidth,oldOutputHeight),filter);
