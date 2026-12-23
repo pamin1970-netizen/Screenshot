@@ -1,3 +1,22 @@
-# ScrollShot
-Build: push this folder to a GitHub repo -> Actions tab -> "Build APK" -> download the
-ScrollShot-debug-apk artifact. Or open in Android Studio and Run/Build APK.
+# CaptureFlow 1.0
+
+A new standalone Android 10+ screenshot utility. Package: com.pamin.captureflow. No account, ads, analytics or backend. Captured images are stored on-device in Pictures/CaptureFlow.
+
+## How to use
+1. Open CaptureFlow and enable the floating button (Android Settings > Display over other apps).
+2. Tap Start screen capture and confirm Android's screen-sharing prompt.
+3. Go to the desired app. Tap the floating button to capture the visible screen. Drag to reposition it. Long-press to open scrolling screenshot controls and stop capture.
+4. Long screenshot: long-press, select Add scroll frame, scroll manually so successive views overlap, add another frame, repeat, then Save long image. The app matches overlaps; if none matches it appends frames. Avoid rotating the phone during a stitch. The maximum is 18 megapixels or 24,000 pixels high.
+5. Web page: open the Web page tab, enter an HTTPS address, wait for load, tap Save full page. Sharing a web URL to CaptureFlow also works. Lazy-loaded or sticky content may differ from the visible page; scroll through the page first if needed. Very long pages are capped at 24,000 source pixels and downscaled as needed.
+6. Gallery: tap any saved image to open, share, crop (saves a separate copy), or delete. Images also appear in the phone gallery.
+7. Stop screen capture when done. Capturing protected content (DRM/secure banking windows) is intentionally not supported. Notifications are optional when the overlay is enabled. If the overlay cannot be used, notification actions work; close the notification shade after tapping Capture or Add scroll frame, and use the home screen to save the long image.
+
+## Build
+Use Android Studio with Android SDK 35 and JDK 17, or Gradle 8.9 with Android SDK 35 installed:
+```sh
+gradle :app:assembleDebug
+```
+Output app/build/outputs/apk/debug/app-debug.apk. The included GitHub Actions workflow builds and verifies a debug-signed APK. The APK is intended for personal sideloading; production distribution requires a release signing key. GitHub runner debug signing keys can differ between builds, so a future build might require uninstalling the old version first.
+
+## Privacy
+Android's screen-sharing consent is required each session; the foreground service and Android screen-capture indicator remain visible while active. Screen frames are kept temporarily in memory and saved only when requested. No accessibility service, background uploads or bypass of FLAG_SECURE. HTTPS browsing uses the device WebView.
