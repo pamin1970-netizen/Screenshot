@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">CaptureFlow Auto</string>
+    <string name="scroll_accessibility_label">CaptureFlow Auto Scroll</string>
+    <string name="scroll_accessibility_description">Only performs upward swipe gestures when you explicitly start automatic scrolling capture. Does not read window contents, passwords, notifications or accessibility text. Stop automatic capture at any time.</string>
+</resources>

@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(20),dp(14),dp(20),dp(10));
         TextView logo=txt("◉",24,WHITE,true);logo.setGravity(Gravity.CENTER);logo.setBackground(round(TEAL,dp(13)));header.addView(logo,new LinearLayout.LayoutParams(dp(44),dp(44)));
         LinearLayout brand=new LinearLayout(this);brand.setOrientation(LinearLayout.VERTICAL);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.leftMargin=dp(12);
-        brand.addView(txt("CaptureFlow",22,INK,true));brand.addView(txt("Screenshot studio",12,MUTED,false));header.addView(brand,bp);root.addView(header);
+        brand.addView(txt("CaptureFlow Auto",22,INK,true));brand.addView(txt("Screenshot studio",12,MUTED,false));header.addView(brand,bp);root.addView(header);
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         nav=new LinearLayout(this);nav.setPadding(dp(12),dp(8),dp(12),dp(10));nav.setBackgroundColor(WHITE);
         tabHome=tab("Capture",()->showHome());tabWeb=tab("Web page",()->showWeb());tabGallery=tab("Gallery",()->showGallery());
@@ -83,8 +83,8 @@ public class MainActivity extends Activity {
         status=txt("",13,TEAL,true);card.addView(status);gap(card,12);
         action(card,"Start screen capture",true,this::beginCapture);gap(card,8);
         action(card,"Stop capture",false,()->{stopService(new Intent(this,CaptureService.class));ui.postDelayed(this::updateStatus,300);});gap(c,12);
-        LinearLayout longCard=card(c,"Long scrolling screenshot","Start screen capture, then long-press the floating button. Add a frame, scroll, add the next frame, and save the long image.");
-        action(longCard,"Enable floating button",false,this::overlayPermission);gap(longCard,8);action(longCard,"Save current long screenshot",false,()->{if(CaptureService.running)startService(new Intent(this,CaptureService.class).setAction(CaptureService.FINISH));else toast("Start screen capture first");});gap(c,12);
+        LinearLayout longCard=card(c,"Long scrolling screenshot","Enable Auto Scroll, start screen capture, open your page, then long-press the floating button and choose Auto scroll to end.");
+        action(longCard,"Enable Auto Scroll",true,()->{if(ScrollAssist.ready()){toast("Auto Scroll is enabled");return;}new AlertDialog.Builder(this).setTitle("Enable Auto Scroll").setMessage("In Accessibility settings, enable CaptureFlow Auto Scroll. This service only sends swipe gestures after you start auto capture. It does not read your screen text.").setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Cancel",null).show();});gap(longCard,8);action(longCard,"Enable floating button",false,this::overlayPermission);gap(longCard,8);action(longCard,"Save current long screenshot",false,()->{if(CaptureService.running)startService(new Intent(this,CaptureService.class).setAction(CaptureService.FINISH));else toast("Start screen capture first");});gap(c,12);
         LinearLayout webCard=card(c,"Full web page","Open an HTTPS page in the built-in browser and save the whole page as one image.");
         action(webCard,"Open web browser",false,this::showWeb);gap(c,12);
         TextView note=txt("Images stay on your device in Pictures/CaptureFlow. Protected or private screens may be blocked by Android.",13,MUTED,false);c.addView(note);

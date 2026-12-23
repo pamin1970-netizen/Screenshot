@@ -1,0 +1,41 @@
+package com.pamin.captureflow;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import java.util.function.Consumer;
+
+/** Gesture-only accessibility service. It does not request access to the view hierarchy. */
+public final class ScrollAssist extends AccessibilityService {
+    private static volatile ScrollAssist connected;
+    public static boolean ready(){return connected!=null;}
+    @Override protected void onServiceConnected(){super.onServiceConnected();connected=this;}
+    @Override public void onAccessibilityEvent(AccessibilityEvent event){}
+    @Override public void onInterrupt(){}
+    @Override public boolean onUnbind(android.content.Intent intent){if(connected==this)connected=null;return super.onUnbind(intent);}
+    @Override public void onDestroy(){if(connected==this)connected=null;super.onDestroy();}
+
+    static void swipe(Consumer<Boolean> done){
+        ScrollAssist service=connected;
+        if(service==null){done.accept(false);return;}
+        try{
+            DisplayMetrics metrics=new DisplayMetrics();
+            WindowManager wm=service.getSystemService(WindowManager.class);
+            wm.getDefaultDisplay().getRealMetrics(metrics);
+            float x=metrics.widthPixels*.50f;
+            Path path=new Path();path.moveTo(x,metrics.heightPixels*.72f);path.lineTo(x,metrics.heightPixels*.32f);
+            GestureDescription gesture=new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path,0,650)).build();
+            boolean accepted=service.dispatchGesture(gesture,new GestureResultCallback(){
+                @Override public void onCompleted(GestureDescription gesture){done.accept(true);}
+                @Override public void onCancelled(GestureDescription gesture){done.accept(false);}
+            },new Handler(Looper.getMainLooper()));
+            if(!accepted)done.accept(false);
+        }catch(Exception ex){done.accept(false);}
+    }
+}

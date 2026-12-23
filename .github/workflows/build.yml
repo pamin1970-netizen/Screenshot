@@ -23,6 +23,11 @@ jobs:
           packages: 'platform-tools'
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Test scroll matching
+        run: |
+          mkdir -p test-classes
+          javac -d test-classes app/src/main/java/com/pamin/captureflow/ScrollMatcher.java tests/ScrollMatcherTest.java
+          java -cp test-classes com.pamin.captureflow.ScrollMatcherTest
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Run Android lint (report only)
@@ -31,8 +36,8 @@ jobs:
       - name: Verify APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk CaptureFlow-1.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk CaptureFlow-Auto-1.1.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CaptureFlow-1.0
-          path: CaptureFlow-1.0.apk
+          name: CaptureFlow-Auto-1.1
+          path: CaptureFlow-Auto-1.1.apk

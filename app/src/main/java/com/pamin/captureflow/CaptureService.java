@@ -14,7 +14,7 @@ import android.widget.*;
 import java.nio.ByteBuffer;
 
 public class CaptureService extends Service {
-    static final String START="com.pamin.captureflow.START", SHOT="com.pamin.captureflow.SHOT", STOP="com.pamin.captureflow.STOP", ADD="com.pamin.captureflow.ADD", FINISH="com.pamin.captureflow.FINISH";
+    static final String START="com.pamin.captureflow.START", SHOT="com.pamin.captureflow.SHOT", STOP="com.pamin.captureflow.STOP", ADD="com.pamin.captureflow.ADD", FINISH="com.pamin.captureflow.FINISH", AUTO_STOP="com.pamin.captureflow.AUTO_STOP";
     static volatile boolean running=false;
     private static final String CHANNEL="captureflow_capture";
     private Handler main=new Handler(Looper.getMainLooper()), work;
@@ -29,6 +29,11 @@ public class CaptureService extends Service {
     private boolean expanded, busy, destroyed;
     private int density,w,h;
     private final Stitcher stitch=new Stitcher();
+    private final Stitcher autoStitch=new Stitcher();
+    private volatile boolean autoActive;
+    private volatile int autoToken;
+    private int unchangedCount, retryOverlap;
+    private long autoStarted;
     private Image latest;
     @Override public void onCreate(){
         super.onCreate();
@@ -40,7 +45,8 @@ public class CaptureService extends Service {
     @Override public int onStartCommand(Intent i,int flags,int startId){
         if(i==null){stopSelf();return START_NOT_STICKY;}
         String action=i.getAction();
-        if(STOP.equals(action)){stopSelf();return START_NOT_STICKY;}
+        if(AUTO_STOP.equals(action)){finishAuto("Stopped by you");return START_NOT_STICKY;}
+        if(STOP.equals(action)){if(autoActive)finishAuto("Stopped by you");else stopSelf();return START_NOT_STICKY;}
         if(SHOT.equals(action)||ADD.equals(action)){if(running)capture(action);return START_NOT_STICKY;}
         if(FINISH.equals(action)){finishStitch();return START_NOT_STICKY;}
         if(!START.equals(action)||running)return START_NOT_STICKY;
@@ -86,20 +92,22 @@ public class CaptureService extends Service {
     }
     private Notification notification(String status){
         PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_capture)
-            .setContentTitle("CaptureFlow is ready").setContentText(status).setContentIntent(open)
-            .setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(new Notification.Action.Builder(null,"Capture",command(SHOT,2)).build())
+        Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_capture)
+            .setContentTitle(autoActive?"CaptureFlow Auto is scrolling":"CaptureFlow Auto is ready")
+            .setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true);
+        if(autoActive) builder.addAction(new Notification.Action.Builder(null,"Stop & save",command(AUTO_STOP,5)).build());
+        else builder.addAction(new Notification.Action.Builder(null,"Capture",command(SHOT,2)).build())
             .addAction(new Notification.Action.Builder(null,"Add to stitch",command(ADD,3)).build())
-            .addAction(new Notification.Action.Builder(null,"Stop",command(STOP,4)).build()).build();
+            .addAction(new Notification.Action.Builder(null,"Stop",command(STOP,4)).build());
+        return builder.build();
     }
     private void showOverlay(){
         overlay=new LinearLayout(this);overlay.setOrientation(LinearLayout.VERTICAL);overlay.setPadding(dp(5),dp(5),dp(5),dp(5));
         overlay.setBackground(MainActivity.round(0xE916363B,dp(18)));
         bubble=button("◉");bubble.setTextSize(26);bubble.setContentDescription("Capture screenshot. Long press to show controls.");
         overlay.addView(bubble,new LinearLayout.LayoutParams(dp(52),dp(52)));
-        bubble.setOnClickListener(v->capture(SHOT));
-        bubble.setOnLongClickListener(v->{toggleMenu();return true;});
+        bubble.setOnClickListener(v->{if(autoActive)finishAuto("Stopped by you");else capture(SHOT);});
+        bubble.setOnLongClickListener(v->{if(autoActive)finishAuto("Stopped by you");else toggleMenu();return true;});
         bubble.setOnTouchListener(new View.OnTouchListener(){
             float sx,sy;int ox,oy;boolean moved;
             public boolean onTouch(View v,android.view.MotionEvent e){
@@ -127,6 +135,7 @@ public class CaptureService extends Service {
         if(overlay==null)return;
         if(expanded){overlay.removeViews(1,overlay.getChildCount()-1);expanded=false;return;}
         expanded=true;
+        addControl("Auto scroll to end",this::startAuto);
         addControl("Add scroll frame",()->capture(ADD));
         addControl("Save long image",this::finishStitch);
         addControl("Discard stitch",()->work.post(()->{stitch.reset();main.post(()->toast("Stitch discarded"));}));
@@ -136,7 +145,7 @@ public class CaptureService extends Service {
         TextView t=button(label);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(5);overlay.addView(t,p);t.setOnClickListener(v->r.run());
     }
     private void capture(String kind){
-        if(busy||!running)return;
+        if(busy||autoActive||!running)return;
         busy=true;
         if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
         // Hide the overlay before reading the latest compositor frame.
@@ -151,32 +160,117 @@ public class CaptureService extends Service {
             latest=image;
         }catch(IllegalStateException ignored){}
     }
-    private void captureLatest(String kind){
-        if(destroyed)return;
-        if(latest==null){complete("No screen frame received. Try again.");return;}
+    private Bitmap frameBitmap(){
+        if(latest==null)throw new IllegalStateException("No screen frame");
+        Image.Plane plane=latest.getPlanes()[0];ByteBuffer bytes=plane.getBuffer().duplicate();bytes.rewind();
+        int width=latest.getWidth(),height=latest.getHeight();
+        Bitmap frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        int[] pixels=new int[width];
         try{
-            Image.Plane plane=latest.getPlanes()[0]; ByteBuffer bytes=plane.getBuffer().duplicate(); bytes.rewind();
-            int width=latest.getWidth(),height=latest.getHeight();
-            Bitmap frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-            int[] pixels=new int[width];
             for(int y=0;y<height;y++){
                 int base=y*plane.getRowStride();
                 for(int x=0;x<width;x++){
                     int p=base+x*plane.getPixelStride();
-                    pixels[x]=Color.argb(bytes.get(p+3)&255,bytes.get(p)&255,bytes.get(p+1)&255,bytes.get(p+2)&255);
+                    pixels[x]=Color.argb(255,bytes.get(p)&255,bytes.get(p+1)&255,bytes.get(p+2)&255);
                 }
                 frame.setPixels(pixels,0,width,0,y,width,1);
             }
-            String message;
+            return frame;
+        }catch(Exception ex){frame.recycle();throw ex;}
+    }
+    private void captureLatest(String kind){
+        if(destroyed)return;
+        try{
+            Bitmap frame=frameBitmap();String message;
             try{
                 if(ADD.equals(kind))message=stitch.add(frame);
                 else{Shots.save(this,frame,"Screen");message="Screenshot saved to Pictures/CaptureFlow";}
             }finally{frame.recycle();}
             complete(message);
-        }catch(Exception|OutOfMemoryError e){complete("Capture failed. Try again or reduce screen size.");}
+        }catch(Exception|OutOfMemoryError e){complete(latest==null?"No screen frame received. Try again.":"Capture failed. Try again or reduce screen size.");}
+    }
+
+    // Auto scrolling is opt-in, limited to the current capture session and requires
+    // an enabled gesture-only accessibility service. Screen images stay local.
+    private void startAuto(){
+        if(!running||busy||autoActive)return;
+        if(!ScrollAssist.ready()){toast("First enable CaptureFlow Auto Scroll in Accessibility settings.");return;}
+        if(expanded)toggleMenu();
+        autoActive=true;busy=true;autoToken++;final int token=autoToken;
+        unchangedCount=0;retryOverlap=0;autoStarted=SystemClock.elapsedRealtime();
+        if(bubble!=null){bubble.setText("■");bubble.setContentDescription("Stop automatic scrolling and save");}
+        if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+        updateNotification("Automatic scroll starting. Tap Stop & save to finish early.");
+        work.post(()->{autoStitch.reset();main.postDelayed(()->readAutoFrame(token,0),650);});
+    }
+    private boolean validAuto(int token){return autoActive&&!destroyed&&token==autoToken;}
+    private void readAutoFrame(int token,int attempt){
+        if(!validAuto(token))return;
+        work.post(()->{
+            if(!validAuto(token))return;
+            if(latest==null&&attempt<3){main.postDelayed(()->readAutoFrame(token,attempt+1),400);return;}
+            Bitmap frame=null;
+            try{
+                frame=frameBitmap();
+                if(!validAuto(token))return;
+                Stitcher.Result result=autoStitch.addFrame(frame,true);
+                int frames=autoStitch.count;
+                main.post(()->onAutoResult(token,result,frames));
+            }catch(Exception|OutOfMemoryError e){main.post(()->{if(validAuto(token))finishAuto("Capture error — saved available frames");});}
+            finally{if(frame!=null)frame.recycle();}
+        });
+    }
+    private void onAutoResult(int token,Stitcher.Result result,int frames){
+        if(!validAuto(token))return;
+        if(result==Stitcher.Result.ADDED){unchangedCount=0;retryOverlap=0;}
+        else if(result==Stitcher.Result.SAME){if(++unchangedCount>=2){finishAuto("End of scroll detected");return;}}
+        else if(result==Stitcher.Result.NO_MATCH){
+            if(retryOverlap++==0){main.postDelayed(()->readAutoFrame(token,0),850);return;}
+            finishAuto("Couldn't match the next frame — saved partial image");return;
+        }else{finishAuto(result==Stitcher.Result.SIZE_CHANGED?"Screen size changed — saved partial image":"Image size limit reached — saved partial image");return;}
+        if(frames>=50||SystemClock.elapsedRealtime()-autoStarted>180000){finishAuto("Capture limit reached — saved available frames");return;}
+        // Show the stop button briefly between each frame, keep it hidden during
+        // swipes and captures to prevent it appearing in the screenshot.
+        if(overlay!=null)overlay.setVisibility(View.VISIBLE);
+        updateNotification("Captured "+frames+" frame"+(frames==1?"":"s")+". Tap Stop & save anytime.");
+        main.postDelayed(()->{
+            if(!validAuto(token))return;
+            if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+            main.postDelayed(()->{
+                if(!validAuto(token))return;
+                ScrollAssist.swipe(ok->main.post(()->{
+                    if(!validAuto(token))return;
+                    if(!ok){finishAuto("Scroll was interrupted — saved available frames");return;}
+                    // Wait for fling/animation/web layout to settle.
+                    main.postDelayed(()->readAutoFrame(token,0),900);
+                }));
+            },220);
+        },750);
+    }
+    private void finishAuto(String reason){
+        if(!autoActive)return;
+        autoActive=false;autoToken++;
+        if(bubble!=null){bubble.setText("◉");bubble.setContentDescription("Capture screenshot. Long press to show controls.");}
+        if(overlay!=null)overlay.setVisibility(View.VISIBLE);
+        work.post(()->{
+            int frames=autoStitch.count;
+            String message;
+            try{
+                if(autoStitch.combined!=null){
+                    Shots.save(this,autoStitch.combined,"AutoLong");
+                    message=reason+". "+frames+" frame"+(frames==1?"":"s")+" saved.";
+                }else message=reason+". No image captured.";
+            }catch(Exception|OutOfMemoryError e){message="Could not save automatically captured image.";}
+            finally{autoStitch.reset();}
+            final String result=message;
+            main.post(()->{if(destroyed)return;busy=false;toast(result);updateNotification(result);});
+        });
+    }
+    private void updateNotification(String message){
+        try{getSystemService(NotificationManager.class).notify(10,notification(message));}catch(SecurityException ignored){}
     }
     private void complete(String message){main.post(()->{if(destroyed)return;busy=false;if(overlay!=null)overlay.setVisibility(View.VISIBLE);toast(message);
-        getSystemService(NotificationManager.class).notify(10,notification(message));});}
+        updateNotification(message);});}
     private void finishStitch(){
         if(!running)return;
         work.post(()->{if(stitch.combined==null){main.post(()->toast("Add at least one scroll frame first"));return;}
@@ -186,10 +280,10 @@ public class CaptureService extends Service {
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     @Override public void onDestroy(){
-        destroyed=true;running=false;
+        destroyed=true;running=false;autoActive=false;autoToken++;
         if(overlay!=null){try{wm.removeView(overlay);}catch(Exception ignored){}overlay=null;}
         if(display!=null){display.release();display=null;}
-        if(work!=null)work.post(()->{if(latest!=null){latest.close();latest=null;}if(reader!=null){reader.close();reader=null;}stitch.reset();});
+        if(work!=null)work.post(()->{if(latest!=null){latest.close();latest=null;}if(reader!=null){reader.close();reader=null;}stitch.reset();autoStitch.reset();});
         if(projection!=null){projection.stop();projection=null;}
         if(thread!=null)thread.quitSafely();
         stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();

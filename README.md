@@ -20,3 +20,8 @@ Output app/build/outputs/apk/debug/app-debug.apk. The included GitHub Actions wo
 
 ## Privacy
 Android's screen-sharing consent is required each session; the foreground service and Android screen-capture indicator remain visible while active. Screen frames are kept temporarily in memory and saved only when requested. No accessibility service, background uploads or bypass of FLAG_SECURE. HTTPS browsing uses the device WebView.
+
+## CaptureFlow Auto 1.1
+The Auto edition installs beside the original app (different application ID, preserving the previous installation). Open it, enable the dedicated CaptureFlow Auto Scroll accessibility service, and start the usual screen-projection session. Navigate to the top of the desired scrollable page. Long-press the floating capture button and choose **Auto scroll to end**. The app takes a first screenshot, performs slow upward swipe gestures, compares and joins successive frames, and automatically saves after two unchanged captures. Tap the stop-square on the floating control between frames or the notification's **Stop & save** action to finish early.
+
+Automatic mode is gesture-only (no accessibility window content access). It stops and saves a partial image if it cannot match the next frame, if the display changes, or at the 50-frame / 3-minute / image-size limits. Infinite feeds, nested scrollers, sticky headers, animations, and protected screens can limit capture quality. Normal screen and manual capture remain available. Long images are proportionally scaled as necessary to stay within 14 MP / 32,000 px. Screenshots remain in Pictures/CaptureFlow.
